@@ -1327,6 +1327,13 @@ class _FundSheetState extends State<_FundSheet> {
               Expanded(child: _choice('Remove', !adding, () => setState(() => action = 'debit'), danger: true)),
             ],
           ),
+          if (!adding) ...[
+            const SizedBox(height: 8),
+            Text(
+              'Can go below zero. Next deposit pays the overdraft down.',
+              style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: AppColors.danger.withValues(alpha: 0.85)),
+            ),
+          ],
           const SizedBox(height: 12),
           TextField(
             controller: amount,
