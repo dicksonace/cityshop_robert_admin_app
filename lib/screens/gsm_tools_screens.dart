@@ -37,7 +37,9 @@ int _gsmReplyWordCount(String text) {
   return trimmed.split(RegExp(r'\s+')).where((word) => word.isNotEmpty).length;
 }
 
-bool _gsmReplyTooLong(String text) => _gsmReplyWordCount(text) > 20;
+const int _gsmReplyMaxWords = 60;
+
+bool _gsmReplyTooLong(String text) => _gsmReplyWordCount(text) > _gsmReplyMaxWords;
 
 class _GsmWordCount extends StatelessWidget {
   const _GsmWordCount({required this.text});
@@ -47,11 +49,11 @@ class _GsmWordCount extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final count = _gsmReplyWordCount(text);
-    final over = count > 20;
+    final over = count > _gsmReplyMaxWords;
     return Padding(
       padding: const EdgeInsets.only(top: 4),
       child: Text(
-        '$count/20 words',
+        '$count/$_gsmReplyMaxWords words',
         style: TextStyle(
           fontSize: 12,
           fontWeight: FontWeight.w700,
@@ -529,7 +531,11 @@ class _GsmToolDetailScreenState extends State<GsmToolDetailScreen> {
                             }
                             if (_gsmReplyTooLong(text)) {
                               ScaffoldMessenger.of(context).showSnackBar(
-                                const SnackBar(content: Text('Reply must be 20 words or fewer so the SMS can be delivered.')),
+                                SnackBar(
+                                  content: Text(
+                                    'Reply must be $_gsmReplyMaxWords words or fewer so the SMS can be delivered.',
+                                  ),
+                                ),
                               );
                               return;
                             }
@@ -543,9 +549,9 @@ class _GsmToolDetailScreenState extends State<GsmToolDetailScreen> {
                     controller: resultNote,
                     maxLines: 3,
                     onChanged: (_) => setState(() {}),
-                    decoration: const InputDecoration(
+                    decoration: InputDecoration(
                       labelText: 'Complete reply',
-                      hintText: 'Optional if you already sent a reply. 20 words or fewer.',
+                      hintText: 'Optional if you already sent a reply. $_gsmReplyMaxWords words or fewer.',
                     ),
                   ),
                   _GsmWordCount(text: resultNote.text),
@@ -566,7 +572,11 @@ class _GsmToolDetailScreenState extends State<GsmToolDetailScreen> {
                                   : replyMessage.text.trim();
                               if (_gsmReplyTooLong(note)) {
                                 ScaffoldMessenger.of(context).showSnackBar(
-                                  const SnackBar(content: Text('Reply must be 20 words or fewer so the SMS can be delivered.')),
+                                  SnackBar(
+                                    content: Text(
+                                      'Reply must be $_gsmReplyMaxWords words or fewer so the SMS can be delivered.',
+                                    ),
+                                  ),
                                 );
                                 return;
                               }
