@@ -317,6 +317,84 @@ class _HomeScreenState extends State<HomeScreen> {
                           ),
                         ],
                       ),
+                      // RMB Wallet (rmb-wallet.net) — hidden when not connected or unreachable.
+                      if (stats['rmb_wallet'] is Map) ...[
+                        const SizedBox(height: 8),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: _DashStat(
+                                label: 'RMB Wallet users',
+                                value: '${asMap(stats['rmb_wallet'])['users_pending'] ?? 0}',
+                                bg: const Color(0xFFFEE2E2),
+                                fg: const Color(0xFFB91C1C),
+                                onTap: () => context.push('/rmb-wallet/users?status=pending'),
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: _DashStat(
+                                label: 'RMB Wallet deposits',
+                                value: '${asMap(stats['rmb_wallet'])['deposits_pending'] ?? 0}',
+                                bg: const Color(0xFFFFE4E6),
+                                fg: const Color(0xFFBE123C),
+                                onTap: () => context.push('/rmb-wallet/deposits?status=pending'),
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 8),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: _DashStat(
+                                label: 'RMB Wallet transfers',
+                                value: '${asMap(stats['rmb_wallet'])['transfers_open'] ?? 0}',
+                                bg: const Color(0xFFFCE7F3),
+                                fg: const Color(0xFFBE185D),
+                                onTap: () => context.push('/rmb-wallet/transfers?status=open'),
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: _DashStat(
+                                label: 'RMB Wallet withdrawals',
+                                value: '${asMap(stats['rmb_wallet'])['withdrawals_open'] ?? 0}',
+                                bg: const Color(0xFFF3E8FF),
+                                fg: const Color(0xFF7E22CE),
+                                onTap: () => context.push('/rmb-wallet/withdrawals?status=open'),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
+                      // FRPGH (frpgh.com) orders — hidden when FRPGH is not connected or unreachable.
+                      if (stats['frpgh_new_orders'] != null) ...[
+                        const SizedBox(height: 8),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: _DashStat(
+                                label: 'FRPGH new orders',
+                                value: '${stats['frpgh_new_orders'] ?? 0}',
+                                bg: const Color(0xFFDBEAFE),
+                                fg: const Color(0xFF1D4ED8),
+                                onTap: () => context.push('/frpgh/orders?status=pending'),
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: _DashStat(
+                                label: 'FRPGH processing',
+                                value: '${stats['frpgh_processing_orders'] ?? 0}',
+                                bg: const Color(0xFFCCFBF1),
+                                fg: const Color(0xFF0F766E),
+                                onTap: () => context.push('/frpgh/orders?status=processing'),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
                       const SizedBox(height: 18),
                       _SectionBar(
                         title: 'Transfer RMB queue (${pendingRmbTransfers.length})',

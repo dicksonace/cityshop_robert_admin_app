@@ -25,6 +25,7 @@ class AdminResourceList extends StatefulWidget {
     this.autoRefreshInterval,
     this.filterLabelFor,
     this.listHeader,
+    this.initialFilter,
   });
 
   final String title;
@@ -37,6 +38,8 @@ class AdminResourceList extends StatefulWidget {
   final Duration? autoRefreshInterval;
   final String Function(String option)? filterLabelFor;
   final Widget? Function(Map<String, dynamic>? meta)? listHeader;
+  /// Filter to open on (must be one of [filters]); defaults to the first.
+  final String? initialFilter;
 
   @override
   State<AdminResourceList> createState() => _AdminResourceListState();
@@ -56,7 +59,10 @@ class _AdminResourceListState extends State<AdminResourceList> {
   @override
   void initState() {
     super.initState();
-    filter = widget.filters?.first;
+    final filters = widget.filters;
+    filter = (filters != null && widget.initialFilter != null && filters.contains(widget.initialFilter))
+        ? widget.initialFilter
+        : filters?.first;
     _load();
     _schedulePoll();
   }

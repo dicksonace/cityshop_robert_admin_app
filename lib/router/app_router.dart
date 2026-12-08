@@ -3,6 +3,8 @@ import 'package:go_router/go_router.dart';
 import '../screens/auth_screens.dart';
 import '../screens/china_screens.dart';
 import '../screens/extra_screens.dart';
+import '../screens/frpgh_screens.dart';
+import '../screens/rmb_wallet_screens.dart';
 import '../screens/gsm_tools_screens.dart';
 import '../screens/home_screen.dart';
 import '../screens/korapay_screens.dart';
@@ -102,6 +104,35 @@ GoRouter createRouter(AdminStore store) {
         path: '/china-transfers/:id',
         builder: (_, state) => ChinaTransferDetailScreen(id: int.parse(state.pathParameters['id']!)),
       ),
+      GoRoute(path: '/rmb-wallet', builder: (_, _) => const RmbHomeScreen()),
+      GoRoute(path: '/rmb-wallet/users', builder: (_, state) => RmbUsersScreen(status: state.uri.queryParameters['status'])),
+      GoRoute(path: '/rmb-wallet/deposits', builder: (_, state) => RmbDepositsScreen(status: state.uri.queryParameters['status'])),
+      GoRoute(path: '/rmb-wallet/transfers', builder: (_, state) => RmbTransfersScreen(status: state.uri.queryParameters['status'])),
+      GoRoute(path: '/rmb-wallet/withdrawals', builder: (_, state) => RmbWithdrawalsScreen(status: state.uri.queryParameters['status'])),
+      GoRoute(path: '/rmb-wallet/rmb-sells', builder: (_, state) => RmbSellsScreen(status: state.uri.queryParameters['status'])),
+      GoRoute(path: '/rmb-wallet/transactions', builder: (_, _) => const RmbTransactionsScreen()),
+      GoRoute(
+        path: '/rmb-wallet/:resource/:id',
+        builder: (_, state) => RmbRecordScreen(resource: state.pathParameters['resource']!, id: int.parse(state.pathParameters['id']!)),
+      ),
+      GoRoute(path: '/frpgh', builder: (_, _) => const FrpghHomeScreen()),
+      GoRoute(
+        path: '/frpgh/orders',
+        builder: (_, state) => FrpghOrdersScreen(status: state.uri.queryParameters['status']),
+      ),
+      GoRoute(
+        path: '/frpgh/orders/:id',
+        builder: (_, state) => FrpghOrderDetailScreen(id: int.parse(state.pathParameters['id']!)),
+      ),
+      GoRoute(path: '/frpgh/funding', builder: (_, _) => const FrpghFundingScreen()),
+      GoRoute(path: '/frpgh/users', builder: (_, _) => const FrpghUsersScreen()),
+      GoRoute(
+        path: '/frpgh/users/:id',
+        builder: (_, state) => FrpghUserDetailScreen(id: int.parse(state.pathParameters['id']!)),
+      ),
+      GoRoute(path: '/frpgh/payments', builder: (_, _) => const FrpghPaymentsScreen()),
+      GoRoute(path: '/frpgh/catalog', builder: (_, _) => const FrpghCatalogScreen()),
+      GoRoute(path: '/frpgh/settings', builder: (_, _) => const FrpghSettingsScreen()),
       GoRoute(path: '/gsm-tools', redirect: (_, _) => '/gsm-tools/orders'),
       GoRoute(path: '/gsm-tools/orders', builder: (_, _) => const GsmToolsScreen()),
       GoRoute(
