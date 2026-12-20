@@ -642,6 +642,7 @@ class _FrpghUserDetailScreenState extends State<FrpghUserDetailScreen> {
   bool loading = true;
   String? error;
   Map<String, dynamic> data = {};
+  Map<String, dynamic>? legacy; // old FRPGH history, read live from the old database
 
   @override
   void initState() {
@@ -661,6 +662,7 @@ class _FrpghUserDetailScreenState extends State<FrpghUserDetailScreen> {
         data = d;
         loading = false;
       });
+      _loadLegacy();
     } on ApiException catch (e) {
       if (!mounted) return;
       setState(() {
@@ -724,6 +726,15 @@ class _FrpghUserDetailScreenState extends State<FrpghUserDetailScreen> {
     if (ok != true || !mounted) return;
     if (await _run(context, (s) => s.postJson('/admin/frpgh/users/${widget.id}/adjust', data: {'direction': direction, 'amount': amount, 'note': note}))) {
       _load();
+    }
+  }
+
+  Future<void> _loadLegacy() async {
+    try {
+      final l = await context.read<AdminStore>().getJson('/admin/frpgh/users/${widget.id}/legacy', receiveTimeout: const Duration(seconds: 60));
+      if (mounted) setState(() => legacy = l);
+    } on ApiException {
+      // Old history is extra; the customer page works without it.
     }
   }
 
@@ -830,6 +841,35 @@ class _FrpghUserDetailScreenState extends State<FrpghUserDetailScreen> {
                       const Text('Wallet ledger', style: TextStyle(fontWeight: FontWeight.w800)),
                       if (txs.isEmpty) const EmptyState('No wallet movements yet.'),
                       ...txs.map((t) => _LedgerTile(t)),
+                      if (legacy?['linked'] == true) ...[
+                        const SizedBox(height: 16),
+                        const Text('Old FRPGH history', style: TextStyle(fontWeight: FontWeight.w800)),
+                        if (asMaps(legacy!['items']).isEmpty) const EmptyState('No history on the old site.'),
+                        ...asMaps(legacy!['items']).map((h) => Card(
+                              elevation: 0,
+                              margin: const EdgeInsets.only(top: 6),
+                              child: ListTile(
+                                dense: true,
+                                title: Text(str(h['title']), maxLines: 1, overflow: TextOverflow.ellipsis),
+                                subtitle: Text(
+                                    '${str(h['kind'])} · ${str(h['date'])}${str(h['reply']).isNotEmpty ? '\n${str(h['reply'])}' : ''}',
+                                    maxLines: 3,
+                                    overflow: TextOverflow.ellipsis),
+                                trailing: Column(
+                                  mainAxisAlignment: MainAxisAlignment.center,
+                                  crossAxisAlignment: CrossAxisAlignment.end,
+                                  children: [
+                                    Text(
+                                        str(h['currency']) == 'USD'
+                                            ? '\$${asDouble(h['amount']).toStringAsFixed(2)}'
+                                            : money.format(asDouble(h['amount'])),
+                                        style: const TextStyle(fontWeight: FontWeight.w800)),
+                                    Text(str(h['status'], '—'), style: const TextStyle(fontSize: 11, color: AppColors.textSecondary)),
+                                  ],
+                                ),
+                              ),
+                            )),
+                      ],
                     ],
                   ),
                 ),
