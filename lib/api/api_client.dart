@@ -115,9 +115,14 @@ class ApiClient {
     String path, {
     Map<String, dynamic>? query,
     int maxAttempts = 2,
+    Duration? receiveTimeout,
   }) {
     return _withRetry(
-      () => _dio.get(path, queryParameters: query),
+      () => _dio.get(
+        path,
+        queryParameters: query,
+        options: receiveTimeout == null ? null : Options(receiveTimeout: receiveTimeout),
+      ),
       maxAttempts: maxAttempts,
     );
   }
@@ -126,14 +131,15 @@ class ApiClient {
     String path, {
     Object? data,
     int maxAttempts = 2,
+    Duration? receiveTimeout,
   }) {
     return _withRetry(
       () => _dio.post(
         path,
         data: data,
         options: data == null || data is FormData
-            ? null
-            : Options(contentType: Headers.jsonContentType),
+            ? (receiveTimeout == null ? null : Options(receiveTimeout: receiveTimeout))
+            : Options(contentType: Headers.jsonContentType, receiveTimeout: receiveTimeout),
       ),
       maxAttempts: maxAttempts,
     );

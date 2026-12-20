@@ -211,15 +211,21 @@ class AdminStore extends ChangeNotifier {
   Future<Map<String, dynamic>> getJson(
     String path, {
     Map<String, dynamic>? query,
+    Duration? receiveTimeout,
   }) async {
-    final res = await api.get(path, query: query);
+    final res = await api.get(path, query: query, receiveTimeout: receiveTimeout);
     final data = res.data;
     if (data is Map) return Map<String, dynamic>.from(data);
     return {'data': data};
   }
 
-  Future<Map<String, dynamic>> postJson(String path, {Object? data}) async {
-    final res = await api.post(path, data: data);
+  Future<Map<String, dynamic>> postJson(
+    String path, {
+    Object? data,
+    int maxAttempts = 2,
+    Duration? receiveTimeout,
+  }) async {
+    final res = await api.post(path, data: data, maxAttempts: maxAttempts, receiveTimeout: receiveTimeout);
     final body = res.data;
     if (body is Map) return Map<String, dynamic>.from(body);
     return {'data': body};

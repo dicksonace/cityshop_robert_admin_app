@@ -595,6 +595,14 @@ class FrpghUsersScreen extends StatelessWidget {
       filters: const ['all', 'active', 'blocked'],
       filterLabelFor: (o) => '${o[0].toUpperCase()}${o.substring(1)}',
       searchHint: 'Name, email or phone',
+      listHeader: (_) => Align(
+        alignment: Alignment.centerRight,
+        child: TextButton.icon(
+          onPressed: () => context.push('/frpgh/legacy'),
+          icon: const Icon(Icons.history),
+          label: const Text('Old FRPGH users'),
+        ),
+      ),
       itemBuilder: (u, reload) => Card(
         elevation: 0,
         margin: const EdgeInsets.only(bottom: 8),
@@ -719,6 +727,24 @@ class _FrpghUserDetailScreenState extends State<FrpghUserDetailScreen> {
     }
   }
 
+  Future<void> _delete() async {
+    final user = asMap(data['user']);
+    final name = str(user['name'], 'this customer');
+    final balance = asDouble(user['balance_ghs']);
+    if (balance > 0) {
+      showSnack(context, '$name still has ${money.format(balance)}. Debit the balance to 0 first, then delete.', error: true);
+      return;
+    }
+    final yes = await confirmAction(context,
+        title: 'Delete account?',
+        body: 'Delete $name for good? Their orders and wallet history are deleted too. This cannot be undone.',
+        action: 'Delete');
+    if (!yes || !mounted) return;
+    if (await _run(context, (s) => s.postJson('/admin/frpgh/users/${widget.id}/delete', maxAttempts: 1)) && mounted) {
+      context.pop();
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final user = asMap(data['user']);
@@ -776,6 +802,16 @@ class _FrpghUserDetailScreenState extends State<FrpghUserDetailScreen> {
                           ),
                         ),
                       ]),
+                      const SizedBox(height: 4),
+                      Align(
+                        alignment: Alignment.centerRight,
+                        child: TextButton.icon(
+                          style: TextButton.styleFrom(foregroundColor: AppColors.danger),
+                          onPressed: _delete,
+                          icon: const Icon(Icons.delete_outline),
+                          label: const Text('Delete account'),
+                        ),
+                      ),
                       const SizedBox(height: 16),
                       const Text('Recent orders', style: TextStyle(fontWeight: FontWeight.w800)),
                       if (orders.isEmpty) const EmptyState('No orders yet.'),
@@ -794,6 +830,157 @@ class _FrpghUserDetailScreenState extends State<FrpghUserDetailScreen> {
                       const Text('Wallet ledger', style: TextStyle(fontWeight: FontWeight.w800)),
                       if (txs.isEmpty) const EmptyState('No wallet movements yet.'),
                       ...txs.map((t) => _LedgerTile(t)),
+                    ],
+                  ),
+                ),
+    );
+  }
+}
+
+/// Old frpgh.com database: preview what moves over, then move customers and balances in one go.
+class FrpghLegacyScreen extends StatefulWidget {
+  const FrpghLegacyScreen({super.key});
+
+  @override
+  State<FrpghLegacyScreen> createState() => _FrpghLegacyScreenState();
+}
+
+class _FrpghLegacyScreenState extends State<FrpghLegacyScreen> {
+  bool loading = true;
+  bool moving = false;
+  String? error;
+  Map<String, dynamic> p = {};
+
+  static const _tableLabel = {'users': 'Old main site', 'frp_users': 'Old FRP section'};
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    setState(() {
+      loading = true;
+      error = null;
+    });
+    try {
+      final d = await context.read<AdminStore>().getJson('/admin/frpgh/legacy', receiveTimeout: const Duration(seconds: 120));
+      if (!mounted) return;
+      setState(() {
+        p = d;
+        loading = false;
+      });
+    } on ApiException catch (e) {
+      if (!mounted) return;
+      setState(() {
+        error = e.message;
+        loading = false;
+      });
+    }
+  }
+
+  int get _left => asInt(p['would_create']) + asInt(p['would_merge']);
+
+  Future<void> _move() async {
+    final yes = await confirmAction(context,
+        title: 'Move old users?',
+        body: 'Move $_left old account(s) into frpgh.com and credit ${money.format(asDouble(p['total_ghs']))} in balances?\n\n'
+            'Accounts with the same email are merged. Already moved accounts are skipped, so this is safe to run again.',
+        action: 'Move');
+    if (!yes || !mounted) return;
+    setState(() => moving = true);
+    try {
+      final r = await context.read<AdminStore>().postJson('/admin/frpgh/legacy/import',
+          data: {'confirm': 'MOVE-OLD-USERS'}, maxAttempts: 1, receiveTimeout: const Duration(minutes: 5));
+      if (!mounted) return;
+      final errors = r['errors'] is List ? (r['errors'] as List).length : 0;
+      showSnack(context,
+          '${str(r['message'], 'Done.')} New ${asInt(r['created'])}, merged ${asInt(r['merged'])}, credited ${money.format(asDouble(r['credited_ghs']))}.${errors > 0 ? ' $errors could not be moved.' : ''}');
+      _load();
+    } on ApiException catch (e) {
+      if (mounted) showSnack(context, e.message, error: true);
+    } finally {
+      if (mounted) setState(() => moving = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final byTable = asMap(p['by_table']);
+    final tops = asMaps(p['top_balances']);
+    Widget stat(String k, String v) => Expanded(
+          child: Card(
+            elevation: 0,
+            child: Padding(
+              padding: const EdgeInsets.all(12),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text(k, style: const TextStyle(color: AppColors.textSecondary, fontSize: 12)),
+                const SizedBox(height: 4),
+                Text(v, style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 17)),
+              ]),
+            ),
+          ),
+        );
+    return Scaffold(
+      backgroundColor: AppColors.background,
+      appBar: AppBar(title: const Text('Old FRPGH users')),
+      body: loading
+          ? const FullPageLoader()
+          : error != null
+              ? ErrorRetry(message: error!, onRetry: _load)
+              : RefreshIndicator(
+                  onRefresh: _load,
+                  child: ListView(
+                    padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
+                    children: [
+                      const Text('Customers and balances from the old frpgh.com database. Nothing changes until you press Move.',
+                          style: TextStyle(color: AppColors.textSecondary)),
+                      const SizedBox(height: 8),
+                      Row(children: [stat('Old accounts', '${asInt(p['legacy_users'])}'), stat('Still to move', '$_left')]),
+                      Row(children: [stat('Already moved', '${asInt(p['already_moved'])}'), stat('Balances', money.format(asDouble(p['total_ghs'])))]),
+                      ...byTable.entries.map((e) {
+                        final t = asMap(e.value);
+                        return Card(
+                          elevation: 0,
+                          child: ListTile(
+                            dense: true,
+                            title: Text(_tableLabel[e.key] ?? e.key, style: const TextStyle(fontWeight: FontWeight.w700)),
+                            subtitle: Text('${asInt(t['accounts'])} accounts · ${asInt(t['with_balance'])} with balance · ${money.format(asDouble(t['total_ghs']))}'),
+                          ),
+                        );
+                      }),
+                      const SizedBox(height: 6),
+                      Text(
+                        'New accounts: ${asInt(p['would_create'])} · merged (same email): ${asInt(p['would_merge'])}\n'
+                        'Active ${asInt(p['active'])} · blocked ${asInt(p['blocked'])} · with username ${asInt(p['with_username'])}'
+                        '${asInt(p['invalid_email']) > 0 ? '\nSkipped, no valid email: ${asInt(p['invalid_email'])}' : ''}'
+                        '${asInt(p['unknown_currency_balance']) > 0 ? '\nSkipped, unknown currency: ${asInt(p['unknown_currency_balance'])}' : ''}\n'
+                        'Old customers keep their password and sign in with email, phone or username.',
+                        style: const TextStyle(color: AppColors.textSecondary, fontSize: 13),
+                      ),
+                      const SizedBox(height: 12),
+                      ElevatedButton.icon(
+                        onPressed: moving || _left == 0 ? null : _move,
+                        icon: moving
+                            ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
+                            : const Icon(Icons.move_down),
+                        label: Text(moving ? 'Moving… keep this open' : _left == 0 ? 'Everything is moved' : 'Move $_left old users'),
+                      ),
+                      if (tops.isNotEmpty) ...[
+                        const SizedBox(height: 16),
+                        const Text('Biggest balances still to move', style: TextStyle(fontWeight: FontWeight.w800)),
+                        ...tops.map((t) => Card(
+                              elevation: 0,
+                              margin: const EdgeInsets.only(top: 6),
+                              child: ListTile(
+                                dense: true,
+                                title: Text(str(t['email'])),
+                                subtitle: Text('${_tableLabel[str(t['table'])] ?? str(t['table'])} · ${t['merge'] == true ? 'merge' : 'new'}'),
+                                trailing: Text(money.format(asDouble(t['ghs'])), style: const TextStyle(fontWeight: FontWeight.w800)),
+                              ),
+                            )),
+                      ],
                     ],
                   ),
                 ),

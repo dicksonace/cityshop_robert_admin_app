@@ -126,6 +126,7 @@ GoRouter createRouter(AdminStore store) {
       ),
       GoRoute(path: '/frpgh/funding', builder: (_, _) => const FrpghFundingScreen()),
       GoRoute(path: '/frpgh/users', builder: (_, _) => const FrpghUsersScreen()),
+      GoRoute(path: '/frpgh/legacy', builder: (_, _) => const FrpghLegacyScreen()),
       GoRoute(
         path: '/frpgh/users/:id',
         builder: (_, state) => FrpghUserDetailScreen(id: int.parse(state.pathParameters['id']!)),

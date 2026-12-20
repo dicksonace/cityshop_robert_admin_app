@@ -72,6 +72,7 @@ class MoreScreen extends StatelessWidget {
           _tile(context, Icons.assignment_outlined, 'FRPGH orders', '/frpgh/orders'),
           _tile(context, Icons.payments_outlined, 'FRPGH MoMo funding', '/frpgh/funding'),
           _tile(context, Icons.people_alt_outlined, 'FRPGH customers', '/frpgh/users'),
+          _tile(context, Icons.history, 'Old FRPGH users', '/frpgh/legacy'),
           _tile(context, Icons.storefront_outlined, 'Services on FRPGH', '/frpgh/catalog'),
           _tile(context, Icons.tune, 'FRPGH payments & SMS', '/frpgh/settings'),
           const Padding(
