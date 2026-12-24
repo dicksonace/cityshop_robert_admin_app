@@ -111,6 +111,8 @@ GoRouter createRouter(AdminStore store) {
       GoRoute(path: '/rmb-wallet/withdrawals', builder: (_, state) => RmbWithdrawalsScreen(status: state.uri.queryParameters['status'])),
       GoRoute(path: '/rmb-wallet/rmb-sells', builder: (_, state) => RmbSellsScreen(status: state.uri.queryParameters['status'])),
       GoRoute(path: '/rmb-wallet/transactions', builder: (_, _) => const RmbTransactionsScreen()),
+      GoRoute(path: '/rmb-wallet/usdt-withdrawals', builder: (_, state) => RmbUsdtWithdrawalsScreen(status: state.uri.queryParameters['status'])),
+      GoRoute(path: '/rmb-wallet/settings', builder: (_, _) => const RmbSettingsScreen()),
       GoRoute(
         path: '/rmb-wallet/:resource/:id',
         builder: (_, state) => RmbRecordScreen(resource: state.pathParameters['resource']!, id: int.parse(state.pathParameters['id']!)),

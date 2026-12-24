@@ -814,6 +814,31 @@ class _FrpghUserDetailScreenState extends State<FrpghUserDetailScreen> {
                         ),
                       ]),
                       const SizedBox(height: 4),
+                      if (str(user['totp_enabled_at']).isNotEmpty)
+                        Card(
+                          elevation: 0,
+                          margin: const EdgeInsets.only(bottom: 4),
+                          child: ListTile(
+                            dense: true,
+                            leading: const Icon(Icons.verified_user_outlined, color: AppColors.emerald),
+                            title: const Text('Google Authenticator is on'),
+                            subtitle: Text('Since ${_when(user['totp_enabled_at'])}'),
+                            trailing: TextButton(
+                              onPressed: () async {
+                                final yes = await confirmAction(context,
+                                    title: 'Turn off Google Authenticator?',
+                                    body: 'Only do this if ${str(user['name'], 'the customer')} lost their phone and you are sure it is really them. '
+                                        'They can sign in with their password and set it up again in Account.',
+                                    action: 'Turn off');
+                                if (!yes || !context.mounted) return;
+                                if (await _run(context, (s) => s.postJson('/admin/frpgh/users/${widget.id}/2fa-off'))) {
+                                  _load();
+                                }
+                              },
+                              child: const Text('Turn off'),
+                            ),
+                          ),
+                        ),
                       Align(
                         alignment: Alignment.centerRight,
                         child: TextButton.icon(

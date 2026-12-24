@@ -1,7 +1,10 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:provider/provider.dart';
 
 import '../api/api_client.dart';
@@ -85,6 +88,197 @@ Future<bool> _run(BuildContext context, String path, [Map<String, dynamic>? body
   } on ApiException catch (e) {
     if (context.mounted) showSnack(context, e.message, error: true);
     return false;
+  }
+}
+
+/// One input of an action sheet: a text box, or a choice when [options] is set.
+class _Field {
+  const _Field(this.key, this.label, {this.required = false, this.hint, this.number = false, this.options});
+
+  final String key;
+  final String label;
+  final bool required;
+  final String? hint;
+  final bool number;
+  final Map<String, String>? options;
+}
+
+class _FormResult {
+  const _FormResult(this.fields, this.filePath);
+
+  final Map<String, String> fields;
+  final String? filePath;
+}
+
+/// Bottom sheet with the action's inputs and, when [fileLabel] is set, an "Attach screenshot" button.
+Future<_FormResult?> _actionForm(
+  BuildContext context, {
+  required String title,
+  String? body,
+  List<_Field> fields = const [],
+  String? fileLabel,
+  bool fileRequired = false,
+  required String button,
+  bool danger = false,
+}) {
+  return showModalBottomSheet<_FormResult>(
+    context: context,
+    isScrollControlled: true,
+    showDragHandle: true,
+    backgroundColor: Colors.white,
+    builder: (_) => _ActionForm(
+        title: title, body: body, fields: fields, fileLabel: fileLabel, fileRequired: fileRequired, button: button, danger: danger),
+  );
+}
+
+class _ActionForm extends StatefulWidget {
+  const _ActionForm({
+    required this.title,
+    this.body,
+    required this.fields,
+    this.fileLabel,
+    required this.fileRequired,
+    required this.button,
+    required this.danger,
+  });
+
+  final String title;
+  final String? body;
+  final List<_Field> fields;
+  final String? fileLabel;
+  final bool fileRequired;
+  final String button;
+  final bool danger;
+
+  @override
+  State<_ActionForm> createState() => _ActionFormState();
+}
+
+class _ActionFormState extends State<_ActionForm> {
+  late final Map<String, TextEditingController> _text = {
+    for (final f in widget.fields)
+      if (f.options == null) f.key: TextEditingController(),
+  };
+  late final Map<String, String> _choice = {
+    for (final f in widget.fields)
+      if (f.options != null) f.key: f.options!.keys.first,
+  };
+  String? _filePath;
+  String? _fileName;
+  String? _error;
+
+  @override
+  void dispose() {
+    for (final c in _text.values) {
+      c.dispose();
+    }
+    super.dispose();
+  }
+
+  Future<void> _pick() async {
+    final source = await showModalBottomSheet<ImageSource>(
+      context: context,
+      showDragHandle: true,
+      builder: (ctx) => SafeArea(
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          ListTile(leading: const Icon(Icons.photo_camera_outlined), title: const Text('Take a photo'), onTap: () => Navigator.pop(ctx, ImageSource.camera)),
+          ListTile(leading: const Icon(Icons.photo_library_outlined), title: const Text('Choose a screenshot'), onTap: () => Navigator.pop(ctx, ImageSource.gallery)),
+        ]),
+      ),
+    );
+    if (source == null || !mounted) return;
+    final f = await ImagePicker().pickImage(source: source, imageQuality: 85, maxWidth: 2000);
+    if (f == null || !mounted) return;
+    setState(() {
+      _filePath = f.path;
+      _fileName = f.name;
+      _error = null;
+    });
+  }
+
+  void _submit() {
+    final out = <String, String>{};
+    for (final f in widget.fields) {
+      var v = f.options != null ? _choice[f.key]! : _text[f.key]!.text.trim();
+      if (f.number) v = v.replaceAll(',', '');
+      if (f.required && v.isEmpty) {
+        setState(() => _error = 'Enter ${f.label.toLowerCase()}.');
+        return;
+      }
+      if (f.number && v.isNotEmpty && double.tryParse(v) == null) {
+        setState(() => _error = '${f.label} must be a number.');
+        return;
+      }
+      if (v.isNotEmpty) out[f.key] = v;
+    }
+    if (widget.fileRequired && _filePath == null) {
+      setState(() => _error = 'Attach the screenshot.');
+      return;
+    }
+    Navigator.pop(context, _FormResult(out, _filePath));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(widget.title, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w900)),
+            if (widget.body != null) ...[
+              const SizedBox(height: 6),
+              Text(widget.body!, style: const TextStyle(color: AppColors.textSecondary, height: 1.4)),
+            ],
+            for (final f in widget.fields) ...[
+              const SizedBox(height: 12),
+              if (f.options != null)
+                DropdownButtonFormField<String>(
+                  initialValue: _choice[f.key],
+                  decoration: InputDecoration(labelText: f.label),
+                  items: f.options!.entries.map((e) => DropdownMenuItem(value: e.key, child: Text(e.value))).toList(),
+                  onChanged: (v) => setState(() => _choice[f.key] = v ?? _choice[f.key]!),
+                )
+              else
+                TextField(
+                  controller: _text[f.key],
+                  keyboardType: f.number ? const TextInputType.numberWithOptions(decimal: true, signed: true) : TextInputType.text,
+                  maxLines: f.number ? 1 : null,
+                  decoration: InputDecoration(labelText: f.label, hintText: f.hint),
+                ),
+            ],
+            if (widget.fileLabel != null) ...[
+              const SizedBox(height: 14),
+              if (_filePath == null)
+                OutlinedButton.icon(onPressed: _pick, icon: const Icon(Icons.attach_file), label: Text(widget.fileLabel!))
+              else
+                Row(children: [
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(8),
+                    child: Image.file(File(_filePath!), width: 56, height: 56, fit: BoxFit.cover),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(child: Text(_fileName ?? 'Screenshot', maxLines: 2, overflow: TextOverflow.ellipsis)),
+                  IconButton(tooltip: 'Remove', icon: const Icon(Icons.close), onPressed: () => setState(() => _filePath = null)),
+                ]),
+            ],
+            if (_error != null) ...[
+              const SizedBox(height: 10),
+              Text(_error!, style: const TextStyle(color: AppColors.danger, fontWeight: FontWeight.w600)),
+            ],
+            const SizedBox(height: 16),
+            FilledButton(
+              style: widget.danger ? FilledButton.styleFrom(backgroundColor: AppColors.danger) : null,
+              onPressed: _submit,
+              child: Text(widget.button),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 }
 
@@ -212,6 +406,7 @@ class _RmbHomeScreenState extends State<RmbHomeScreen> {
                         _Tile('Transfers open', '${asInt(stats['transfers_open'])}', '${asInt(stats['transfers_pending'])} new',
                             () => _open('/rmb-wallet/transfers?status=open')),
                         _Tile('Withdrawals open', '${asInt(stats['withdrawals_open'])}', 'GHS to MoMo', () => _open('/rmb-wallet/withdrawals?status=open')),
+                        _Tile('USDT withdrawals', '${asInt(stats['usdt_withdrawals_open'])}', 'open', () => _open('/rmb-wallet/usdt-withdrawals?status=open')),
                         _Tile('Sell RMB open', '${asInt(stats['rmb_sells_open'])}', 'requests', () => _open('/rmb-wallet/rmb-sells?status=open')),
                         _Tile('Balances held', money.format(asDouble(stats['balances_ghs'])), '¥ ${asDouble(stats['balances_rmb']).toStringAsFixed(2)} RMB',
                             () => _open('/rmb-wallet/transactions')),
@@ -222,10 +417,12 @@ class _RmbHomeScreenState extends State<RmbHomeScreen> {
                   _nav(Icons.account_balance_wallet_outlined, 'Deposit approval', '/rmb-wallet/deposits?status=pending'),
                   _nav(Icons.swap_horiz, 'Transfers (open)', '/rmb-wallet/transfers?status=open'),
                   _nav(Icons.history, 'Transfer history', '/rmb-wallet/transfers?status=history'),
-                  _nav(Icons.outbox_outlined, 'Withdrawals', '/rmb-wallet/withdrawals?status=open'),
+                  _nav(Icons.outbox_outlined, 'Withdrawals (GHS to MoMo)', '/rmb-wallet/withdrawals?status=open'),
+                  _nav(Icons.currency_bitcoin, 'USDT withdrawals', '/rmb-wallet/usdt-withdrawals?status=open'),
                   _nav(Icons.currency_yuan, 'Sell RMB requests', '/rmb-wallet/rmb-sells?status=open'),
                   _nav(Icons.receipt_long_outlined, 'All transactions', '/rmb-wallet/transactions'),
                   _nav(Icons.people_outline, 'All users', '/rmb-wallet/users?status=all'),
+                  _nav(Icons.tune, 'Settings & rates', '/rmb-wallet/settings'),
                 ],
               ),
             ),
@@ -447,6 +644,40 @@ class RmbWithdrawalsScreen extends StatelessWidget {
   }
 }
 
+class RmbUsdtWithdrawalsScreen extends StatelessWidget {
+  const RmbUsdtWithdrawalsScreen({super.key, this.status});
+
+  final String? status;
+
+  @override
+  Widget build(BuildContext context) {
+    return AdminResourceList(
+      title: 'USDT withdrawals',
+      path: '$_base/usdt-withdrawals',
+      query: const {'per_page': 50},
+      filters: const ['open', 'history', 'all'],
+      initialFilter: status,
+      filterLabelFor: _chip,
+      searchHint: 'Wallet address, name, phone…',
+      autoRefreshInterval: const Duration(seconds: 15),
+      itemBuilder: (w, reload) {
+        final address = str(w['wallet_address']);
+        final short = address.length > 14 ? '${address.substring(0, 6)}…${address.substring(address.length - 6)}' : address;
+        return _row(
+          title: str(w['user_name'], 'User #${asInt(w['user_id'])}'),
+          subtitle: '${str(w['network'], 'USDT')} $short · #${asInt(w['id'])}\n${_when(w['created_at'])}',
+          amount: _amount(w['amount_usdt'], 'USDT'),
+          status: str(w['status']),
+          onTap: () async {
+            await context.push('/rmb-wallet/usdt-withdrawals/${asInt(w['id'])}');
+            reload();
+          },
+        );
+      },
+    );
+  }
+}
+
 class RmbSellsScreen extends StatelessWidget {
   const RmbSellsScreen({super.key, this.status});
 
@@ -617,6 +848,7 @@ class _RmbRecordScreenState extends State<RmbRecordScreen> {
     'deposits': 'deposit',
     'transfers': 'transfer',
     'withdrawals': 'withdrawal',
+    'usdt-withdrawals': 'withdrawal',
     'rmb-sells': 'sell',
   };
 
@@ -673,6 +905,37 @@ class _RmbRecordScreenState extends State<RmbRecordScreen> {
     if (await confirmAction(context, title: title, body: body, action: button)) _act(action);
   }
 
+  /// An action with inputs and maybe a screenshot (sent as an upload when one is attached).
+  Future<void> _form(
+    String action, {
+    required String title,
+    String? body,
+    List<_Field> fields = const [],
+    String? fileLabel,
+    bool fileRequired = false,
+    required String button,
+    bool danger = false,
+  }) async {
+    final r = await _actionForm(context,
+        title: title, body: body, fields: fields, fileLabel: fileLabel, fileRequired: fileRequired, button: button, danger: danger);
+    if (r == null || !mounted) return;
+    setState(() => busy = true);
+    final store = context.read<AdminStore>();
+    final path = '$_base/${widget.resource}/${widget.id}/$action';
+    try {
+      final res = r.filePath == null
+          ? await store.postJson(path, data: r.fields)
+          : await store.postForm(path, r.fields, fileField: 'file', filePath: r.filePath);
+      if (!mounted) return;
+      showSnack(context, str(res['message'], 'Done.'));
+      _load();
+    } on ApiException catch (e) {
+      if (mounted) showSnack(context, e.message, error: true);
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
   String get _title {
     final r = record;
     switch (widget.resource) {
@@ -684,6 +947,8 @@ class _RmbRecordScreenState extends State<RmbRecordScreen> {
         return 'Transfer #${widget.id}';
       case 'withdrawals':
         return 'Withdrawal #${widget.id}';
+      case 'usdt-withdrawals':
+        return 'USDT withdrawal #${widget.id}';
       default:
         return 'Sell RMB #${widget.id}';
     }
@@ -730,7 +995,8 @@ class _RmbRecordScreenState extends State<RmbRecordScreen> {
         big = money.format(asDouble(r['balance_ghs']));
         sub = 'RMB ¥ ${(asDouble(r['balance_rmb_ghs']) + asDouble(r['balance_rmb_usdt']) + asDouble(r['balance_rmb'])).toStringAsFixed(2)}'
             '${r['balance_usdt'] != null ? ' · USDT \$ ${asDouble(r['balance_usdt']).toStringAsFixed(2)}' : ''}\n'
-            '${str(r['telephone'])} · ${str(r['email'])}\nJoined ${_when(r['created_at'])}';
+            '${str(r['telephone'])} · ${str(r['email'])}\nJoined ${_when(r['created_at'])}'
+            '${str(r['totp_enabled_at']).isNotEmpty ? '\nGoogle Authenticator: on' : ''}';
         break;
       case 'deposits':
         status = str(r['status']);
@@ -746,6 +1012,11 @@ class _RmbRecordScreenState extends State<RmbRecordScreen> {
         status = str(r['status']);
         big = money.format(asDouble(r['amount_ghs']));
         sub = '${str(r['mobile_money_network'])} ${str(r['mobile_money_number'])}\n${str(r['account_name'])} · ${_when(r['created_at'])}';
+        break;
+      case 'usdt-withdrawals':
+        status = str(r['status']);
+        big = _amount(r['amount_usdt'], 'USDT');
+        sub = '${str(r['network'], 'USDT')} · ${str(r['wallet_address'])}\n${_when(r['created_at'])}';
         break;
       default:
         status = str(r['status']);
@@ -785,9 +1056,12 @@ class _RmbRecordScreenState extends State<RmbRecordScreen> {
       'payment_proof': 'Payment proof',
       'alipay_qr_code': 'Alipay QR code',
       'receipt_path': 'Receipt',
-      'evidence_path': 'Rejection evidence',
+      'evidence_path': 'Receipt',
+      'payout_proof_path': 'Payout proof',
     };
     final r = record;
+    String nameFor(MapEntry<String, String> e) =>
+        (e.key == 'receipt_path' || e.key == 'evidence_path') && str(r['status']) == 'rejected' ? 'Rejection evidence' : e.value;
     final found = names.entries.where((e) => _isUpload(str(r[e.key]))).toList();
     if (found.isEmpty) return [];
     return [
@@ -797,9 +1071,9 @@ class _RmbRecordScreenState extends State<RmbRecordScreen> {
         runSpacing: 8,
         children: found
             .map((e) => OutlinedButton.icon(
-                  onPressed: () => _showFile(context, e.value, str(r[e.key])),
+                  onPressed: () => _showFile(context, nameFor(e), str(r[e.key])),
                   icon: const Icon(Icons.image_outlined, size: 18),
-                  label: Text(e.value),
+                  label: Text(nameFor(e)),
                 ))
             .toList(),
       ),
@@ -844,6 +1118,39 @@ class _RmbRecordScreenState extends State<RmbRecordScreen> {
                     icon: const Icon(Icons.lock_open),
                     label: const Text('Unblock user'))
                 : _danger('Block user', () => _ask('block', title: 'Block ${str(r['name'])}', label: 'Reason', field: 'reason', button: 'Block')),
+          if (verified != 2) ...[
+            const SizedBox(height: 8),
+            OutlinedButton.icon(
+              onPressed: busy
+                  ? null
+                  : () => _form('funds',
+                      title: 'Add or remove funds',
+                      body: 'Like Add Funds in the web admin. Use a minus amount (for example -50) to remove funds.',
+                      fields: const [
+                        _Field('currency', 'Wallet', options: {
+                          'GHS': 'GHS wallet',
+                          'RMB': 'RMB wallet (bought with GHS)',
+                          'RMB_USDT': 'RMB wallet (bought with USDT)',
+                          'USDT': 'USDT wallet',
+                        }),
+                        _Field('amount', 'Amount', required: true, number: true, hint: 'e.g. 50 or -50'),
+                        _Field('reason', 'Reason', required: true),
+                      ],
+                      button: 'Save'),
+              icon: const Icon(Icons.account_balance_wallet_outlined),
+              label: const Text('Add / remove funds'),
+            ),
+          ],
+          if (str(r['totp_enabled_at']).isNotEmpty) ...[
+            const SizedBox(height: 8),
+            _danger(
+                'Turn off Google Authenticator',
+                () => _confirm('authoff',
+                    title: 'Turn off Google Authenticator?',
+                    body: 'Only after checking it is really ${str(r['name'], 'the customer')} (for example they lost their phone). '
+                        'They sign in with their password and can set it up again in their wallet.',
+                    button: 'Turn off')),
+          ],
         ];
       case 'deposits':
         if (status != 'pending') return [];
@@ -879,13 +1186,22 @@ class _RmbRecordScreenState extends State<RmbRecordScreen> {
           PrimaryButton(
             label: 'Mark completed (sent)',
             loading: busy,
-            onPressed: () => _confirm('complete',
-                title: 'Transfer sent?', body: '${_amount(r['amount_rmb'], 'RMB')} sent to ${str(r['recipient_name'], 'the recipient')}. The user gets an email / SMS.', button: 'Completed'),
+            onPressed: () => _form('complete',
+                title: 'Transfer sent?',
+                body: '${_amount(r['amount_rmb'], 'RMB')} sent to ${str(r['recipient_name'], 'the recipient')}. The user gets an email / SMS.',
+                fields: const [_Field('note', 'Note to the customer (optional)')],
+                fileLabel: 'Attach payment receipt (Alipay screenshot)',
+                button: 'Mark completed'),
           ),
-          const SizedBox(height: 4),
-          const Text('To attach a payment receipt, use the RMB Wallet web admin.', style: TextStyle(fontSize: 12, color: AppColors.textMuted)),
           const SizedBox(height: 8),
-          _danger('Reject transfer', () => _ask('reject', title: 'Reject transfer', label: 'Reason (sent to the user)', button: 'Reject')),
+          _danger(
+              'Reject transfer',
+              () => _form('reject',
+                  title: 'Reject transfer',
+                  fields: const [_Field('note', 'Reason (sent to the user)', required: true)],
+                  fileLabel: 'Attach evidence (optional)',
+                  button: 'Reject',
+                  danger: true)),
         ];
       case 'withdrawals':
         if (status != 'pending' && status != 'processing') return [];
@@ -893,13 +1209,75 @@ class _RmbRecordScreenState extends State<RmbRecordScreen> {
           PrimaryButton(
             label: 'Mark paid',
             loading: busy,
-            onPressed: () => _ask('complete',
-                title: 'Mark ${money.format(asDouble(r['amount_ghs']))} paid', label: 'MoMo transaction reference', field: 'reference', button: 'Mark paid'),
+            onPressed: () => _form('complete',
+                title: 'Mark ${money.format(asDouble(r['amount_ghs']))} paid',
+                body: 'To ${str(r['mobile_money_network'])} ${str(r['mobile_money_number'])} (${str(r['account_name'])}).',
+                fields: const [_Field('reference', 'MoMo transaction reference', required: true)],
+                fileLabel: 'Attach MoMo receipt (optional)',
+                button: 'Mark paid'),
           ),
           const SizedBox(height: 8),
-          _danger('Reject withdrawal', () => _ask('reject', title: 'Reject withdrawal', label: 'Reason (sent to the user)', field: 'reason', button: 'Reject')),
+          _danger(
+              'Reject withdrawal',
+              () => _form('reject',
+                  title: 'Reject withdrawal',
+                  fields: const [_Field('reason', 'Reason (sent to the user)', required: true)],
+                  fileLabel: 'Attach evidence (optional)',
+                  button: 'Reject',
+                  danger: true)),
+        ];
+      case 'usdt-withdrawals':
+        if (status != 'pending' && status != 'processing') return [];
+        final address = str(r['wallet_address']);
+        return [
+          OutlinedButton.icon(
+            onPressed: () async {
+              await Clipboard.setData(ClipboardData(text: address));
+              if (mounted) showSnack(context, 'Wallet address copied.');
+            },
+            icon: const Icon(Icons.copy),
+            label: const Text('Copy wallet address'),
+          ),
+          const SizedBox(height: 8),
+          if (status == 'pending') ...[
+            OutlinedButton.icon(onPressed: busy ? null : () => _act('processing'), icon: const Icon(Icons.play_arrow), label: const Text('Mark processing')),
+            const SizedBox(height: 8),
+          ],
+          PrimaryButton(
+            label: 'Mark sent',
+            loading: busy,
+            onPressed: () => _form('complete',
+                title: 'USDT sent?',
+                body: '${_amount(r['amount_usdt'], 'USDT')} to ${str(r['network'], 'USDT')} $address. The customer is told.',
+                fields: const [_Field('tx_hash', 'Transaction hash (TxID)', required: true)],
+                fileLabel: 'Attach screenshot (optional)',
+                button: 'Mark sent'),
+          ),
+          const SizedBox(height: 8),
+          _danger(
+              'Reject withdrawal',
+              () => _form('reject',
+                  title: 'Reject USDT withdrawal',
+                  body: 'RMB Wallet refunds the USDT to their wallet, like in the web admin.',
+                  fields: const [_Field('reason', 'Reason (sent to the user)', required: true)],
+                  button: 'Reject',
+                  danger: true)),
         ];
       default: // rmb-sells
+        final hasProof = _isUpload(str(r['payout_proof_path']));
+        final proofButton = OutlinedButton.icon(
+          onPressed: busy
+              ? null
+              : () => _form('proof',
+                  title: hasProof ? 'Replace payout proof' : 'Add payout proof',
+                  body: 'The customer sees it in their history.',
+                  fileLabel: 'Attach payout screenshot',
+                  fileRequired: true,
+                  button: 'Save proof'),
+          icon: const Icon(Icons.add_photo_alternate_outlined),
+          label: Text(hasProof ? 'Replace payout proof' : 'Add payout proof'),
+        );
+        if (status == 'completed') return [proofButton];
         if (status != 'pending' && status != 'processing') return [];
         return [
           if (status == 'pending') ...[
@@ -909,8 +1287,14 @@ class _RmbRecordScreenState extends State<RmbRecordScreen> {
           PrimaryButton(
             label: 'Mark completed (paid out)',
             loading: busy,
-            onPressed: () => _confirm('complete', title: 'Paid out?', body: 'Marks this Sell RMB request completed, like in the web admin.', button: 'Completed'),
+            onPressed: () => _form('complete',
+                title: 'Paid out?',
+                body: 'Marks this Sell RMB request completed, like in the web admin.',
+                fields: const [_Field('note', 'Note to the customer (optional)')],
+                fileLabel: hasProof ? 'Replace payout screenshot (optional)' : 'Attach payout screenshot (optional)',
+                button: 'Mark completed'),
           ),
+          if (status == 'processing') ...[const SizedBox(height: 8), proofButton],
           const SizedBox(height: 8),
           _danger('Reject request', () => _ask('reject', title: 'Reject Sell RMB request', label: 'Reason (sent to the user)', button: 'Reject')),
         ];
@@ -943,5 +1327,260 @@ class _RmbRecordScreenState extends State<RmbRecordScreen> {
             ),
           )),
     ];
+  }
+}
+
+// ============================================================ Settings & rates
+
+class _Setting {
+  const _Setting(this.key, this.label, [this.hint, this.long = false]);
+
+  final String key;
+  final String label;
+  final String? hint;
+  final bool long;
+}
+
+class _SettingGroup {
+  const _SettingGroup(this.title, this.items, [this.note]);
+
+  final String title;
+  final List<_Setting> items;
+  final String? note;
+}
+
+/// The business settings of RMB Wallet's web admin. API keys, SMS and email stay in the web admin.
+const _settingGroups = [
+  _SettingGroup('Rates', [
+    _Setting('ghs_to_rmb_rate', 'GHS to RMB rate', 'e.g. 0.565'),
+    _Setting('rmb_to_ghs_rate', 'RMB to GHS rate', 'e.g. 1.7702'),
+    _Setting('usdt_to_rmb_rate', 'USDT to RMB rate', '7.20 means 1 USDT = 7.20 RMB'),
+    _Setting('rmb_to_usdt_rate', 'RMB to USDT rate', '0.139 means 1 RMB = 0.139 USDT'),
+  ]),
+  _SettingGroup('Deposit limits (GHS)', [
+    _Setting('min_deposit_amount', 'Minimum manual deposit', 'Manual Payment (MoMo proof upload) only'),
+    _Setting('max_deposit_amount', 'Maximum deposit'),
+    _Setting('online_deposit_min_amount', 'Online checkout minimum', 'Paystack, Flutterwave or BluPay'),
+    _Setting('online_deposit_max_amount', 'Online checkout maximum', 'Use Manual Payment above this'),
+  ]),
+  _SettingGroup('Manual payment (MoMo)', [
+    _Setting('manual_payment_enabled', 'Manual payment on'),
+    _Setting('manual_payment_provider', 'Payment provider'),
+    _Setting('manual_payment_number', 'Payment number'),
+    _Setting('manual_payment_account_name', 'Account name'),
+  ]),
+  _SettingGroup('USDT', [
+    _Setting('usdt_deposit_enabled', 'USDT deposits on'),
+    _Setting('usdt_wallet_address', 'USDT wallet address'),
+    _Setting('usdt_network', 'USDT network', 'e.g. TRC20'),
+    _Setting('binance_id', 'Binance ID'),
+    _Setting('min_usdt_deposit', 'Minimum USDT deposit'),
+    _Setting('usdt_withdrawal_fee', 'USDT withdrawal fee', 'Flat fee in USDT per withdrawal'),
+  ]),
+  _SettingGroup('Deposit locks', [
+    _Setting('ghs_auto_deposit_locked', 'Lock GHS auto deposit (Paystack / Flutterwave)'),
+    _Setting('ghs_auto_deposit_lock_message', 'Message when auto is locked (optional)', null, true),
+    _Setting('ghs_deposit_locked', 'Lock GHS online checkout'),
+    _Setting('ghs_deposit_lock_message', 'Message (manual payment still allowed)', null, true),
+    _Setting('usdt_deposit_locked', 'Lock USDT deposits'),
+    _Setting('usdt_deposit_lock_message', 'USDT lock message', null, true),
+  ], 'When GHS auto deposit is locked, customers only see Manual Payment.'),
+];
+
+class RmbSettingsScreen extends StatefulWidget {
+  const RmbSettingsScreen({super.key});
+
+  @override
+  State<RmbSettingsScreen> createState() => _RmbSettingsScreenState();
+}
+
+class _RmbSettingsScreenState extends State<RmbSettingsScreen> {
+  bool loading = true;
+  String? error;
+  String? saving;
+  Map<String, dynamic> types = {};
+  Map<String, dynamic> sell = {};
+  bool hasSell = false;
+  final Map<String, TextEditingController> text = {};
+  final Map<String, bool> flags = {};
+
+  static const _sellText = ['alipay_account_name', 'alipay_account_id', 'rmb_to_ghs_rate', 'min_rmb_amount', 'instructions'];
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  @override
+  void dispose() {
+    for (final c in text.values) {
+      c.dispose();
+    }
+    super.dispose();
+  }
+
+  TextEditingController _ctl(String key) => text.putIfAbsent(key, TextEditingController.new);
+
+  /// "1.70000000" → "1.7"
+  String _plain(dynamic v) {
+    final s = str(v);
+    if (!RegExp(r'^-?\d+\.\d+$').hasMatch(s)) return s;
+    return s.replaceFirst(RegExp(r'0+$'), '').replaceFirst(RegExp(r'\.$'), '');
+  }
+
+  Future<void> _load() async {
+    setState(() {
+      loading = true;
+      error = null;
+    });
+    try {
+      final d = await context.read<AdminStore>().getJson('$_base/settings');
+      if (!mounted) return;
+      final values = asMap(d['settings']);
+      types = asMap(d['types']);
+      for (final e in values.entries) {
+        if (types[e.key] == 'bool') {
+          flags[e.key] = str(e.value) == '1';
+        } else {
+          _ctl(e.key).text = str(e.value);
+        }
+      }
+      sell = asMap(d['sell']);
+      hasSell = sell.isNotEmpty;
+      flags['sell_enabled'] = asInt(sell['enabled']) == 1;
+      for (final k in _sellText) {
+        _ctl('sell_$k').text = _plain(sell[k]);
+      }
+      setState(() => loading = false);
+    } on ApiException catch (e) {
+      if (!mounted) return;
+      setState(() {
+        error = e.message;
+        loading = false;
+      });
+    }
+  }
+
+  Future<void> _save(String section, String path, Map<String, dynamic> body) async {
+    setState(() => saving = section);
+    try {
+      final res = await context.read<AdminStore>().postJson(path, data: body);
+      if (mounted) showSnack(context, str(res['message'], 'Saved.'));
+    } on ApiException catch (e) {
+      if (mounted) showSnack(context, e.message, error: true);
+    } finally {
+      if (mounted) setState(() => saving = null);
+    }
+  }
+
+  void _saveGroup(_SettingGroup g) {
+    final values = <String, dynamic>{};
+    for (final s in g.items) {
+      if (!types.containsKey(s.key)) continue;
+      values[s.key] = types[s.key] == 'bool' ? (flags[s.key] ?? false) : _ctl(s.key).text.trim().replaceAll(',', types[s.key] == 'number' ? '' : ',');
+    }
+    _save(g.title, '$_base/settings', {'settings': values});
+  }
+
+  void _saveSell() {
+    _save('sell', '$_base/settings/rmb-sell', {
+      'enabled': flags['sell_enabled'] ?? false,
+      for (final k in _sellText) k: _ctl('sell_$k').text.trim(),
+    });
+  }
+
+  Widget _input(String key, String label, {String? hint, bool number = false, bool long = false}) => Padding(
+        padding: const EdgeInsets.only(bottom: 10),
+        child: TextField(
+          controller: _ctl(key),
+          keyboardType: number ? const TextInputType.numberWithOptions(decimal: true) : TextInputType.multiline,
+          maxLines: long ? 3 : 1,
+          minLines: 1,
+          decoration: InputDecoration(labelText: label, helperText: hint),
+        ),
+      );
+
+  Widget _switch(String key, String label) => SwitchListTile(
+        contentPadding: EdgeInsets.zero,
+        title: Text(label),
+        value: flags[key] ?? false,
+        onChanged: (v) => setState(() => flags[key] = v),
+      );
+
+  Widget _card(String title, String? note, List<Widget> children, VoidCallback onSave, String section) => Card(
+        elevation: 0,
+        margin: const EdgeInsets.only(bottom: 12),
+        child: Padding(
+          padding: const EdgeInsets.all(14),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            Text(title, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w900)),
+            if (note != null) ...[const SizedBox(height: 4), Text(note, style: const TextStyle(fontSize: 12, color: AppColors.textSecondary))],
+            const SizedBox(height: 10),
+            ...children,
+            const SizedBox(height: 4),
+            PrimaryButton(label: 'Save ${title.toLowerCase()}', loading: saving == section, onPressed: saving == null ? onSave : null),
+          ]),
+        ),
+      );
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: AppColors.background,
+      appBar: AppBar(title: const Text('RMB Wallet settings')),
+      body: loading
+          ? const FullPageLoader()
+          : error != null
+              ? ErrorRetry(message: error!, onRetry: _load)
+              : RefreshIndicator(
+                  onRefresh: _load,
+                  child: ListView(
+                    padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
+                    children: [
+                      const Text('API keys, SMS and email settings are changed in the RMB Wallet web admin.',
+                          style: TextStyle(fontSize: 12, color: AppColors.textMuted)),
+                      const SizedBox(height: 10),
+                      for (final g in _settingGroups)
+                        _card(
+                          g.title,
+                          g.note,
+                          [
+                            for (final s in g.items.where((s) => types.containsKey(s.key)))
+                              types[s.key] == 'bool'
+                                  ? _switch(s.key, s.label)
+                                  : _input(s.key, s.label, hint: s.hint, number: types[s.key] == 'number', long: s.long),
+                          ],
+                          () => _saveGroup(g),
+                          g.title,
+                        ),
+                      if (hasSell)
+                        _card(
+                          'Sell RMB',
+                          'Customers send RMB to this Alipay and get GHS. The Alipay QR picture is changed in the web admin.',
+                          [
+                            _switch('sell_enabled', 'Sell RMB on'),
+                            _input('sell_alipay_account_name', 'Alipay account name'),
+                            _input('sell_alipay_account_id', 'Alipay ID / phone / email'),
+                            _input('sell_rmb_to_ghs_rate', 'Sell rate (GHS per ¥1)', number: true),
+                            _input('sell_min_rmb_amount', 'Minimum RMB amount', number: true),
+                            _input('sell_instructions', 'Instructions for users', long: true),
+                            if (_isUpload(str(sell['qr_image_path'])))
+                              Align(
+                                alignment: Alignment.centerLeft,
+                                child: TextButton.icon(
+                                  onPressed: () => _showFile(context, 'Alipay QR code', str(sell['qr_image_path'])),
+                                  icon: const Icon(Icons.qr_code_2),
+                                  label: const Text('View Alipay QR code'),
+                                ),
+                              ),
+                          ],
+                          _saveSell,
+                          'sell',
+                        ),
+                    ],
+                  ),
+                ),
+    );
   }
 }
