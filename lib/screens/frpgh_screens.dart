@@ -208,7 +208,7 @@ class _FrpghHomeScreenState extends State<FrpghHomeScreen> {
                   _nav(Icons.list_alt_outlined, 'Orders', '/frpgh/orders'),
                   _nav(Icons.payments_outlined, 'MoMo funding requests', '/frpgh/funding'),
                   _nav(Icons.people_outline, 'Customers', '/frpgh/users'),
-                  _nav(Icons.receipt_long_outlined, 'Payments & ledger', '/frpgh/payments'),
+                  _nav(Icons.receipt_long_outlined, 'Transactions', '/frpgh/payments'),
                   _nav(Icons.storefront_outlined, 'Services on FRPGH (${asInt(counts['shown'])}/${asInt(counts['total'])})', '/frpgh/catalog'),
                   _nav(Icons.tune, 'Payments & SMS settings', '/frpgh/settings'),
                 ],
@@ -1054,10 +1054,11 @@ class _FrpghLegacyScreenState extends State<FrpghLegacyScreen> {
 }
 
 class _LedgerTile extends StatelessWidget {
-  const _LedgerTile(this.t, {this.onRecheck});
+  const _LedgerTile(this.t, {this.onRecheck, this.onTap});
 
   final Map<String, dynamic> t;
   final VoidCallback? onRecheck;
+  final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
@@ -1068,8 +1069,10 @@ class _LedgerTile extends StatelessWidget {
       margin: const EdgeInsets.only(top: 6),
       child: ListTile(
         dense: true,
+        onTap: onTap,
         title: Text(str(t['description'], _sourceLabels[str(t['source'])] ?? str(t['source'])), maxLines: 2, overflow: TextOverflow.ellipsis),
-        subtitle: Text('${str(t['user_name']).isNotEmpty ? '${str(t['user_name'])} · ' : ''}${str(t['reference'])}\n${_when(t['created_at'])}'),
+        subtitle: Text('${str(t['user_name']).isNotEmpty ? '${str(t['user_name'])} · ' : ''}${str(t['reference'])}\n'
+            '${_when(t['created_at'])}${t['balance_after'] != null && status == 'completed' ? ' · Bal ${money.format(asDouble(t['balance_after']))}' : ''}'),
         isThreeLine: true,
         trailing: Column(
           mainAxisAlignment: MainAxisAlignment.center,
@@ -1090,22 +1093,55 @@ class _LedgerTile extends StatelessWidget {
 
 // ============================================================ Payments / ledger
 
-class FrpghPaymentsScreen extends StatelessWidget {
+class FrpghPaymentsScreen extends StatefulWidget {
   const FrpghPaymentsScreen({super.key});
+
+  @override
+  State<FrpghPaymentsScreen> createState() => _FrpghPaymentsScreenState();
+}
+
+class _FrpghPaymentsScreenState extends State<FrpghPaymentsScreen> {
+  /// '' = every type; otherwise one ledger source (order, refund, admin, manual, junipay ...).
+  String source = '';
+
+  static const _types = ['', 'order', 'refund', 'admin', 'manual', 'junipay', 'paystack', 'flutterwave'];
+
+  Widget _typeChips() => SizedBox(
+        height: 44,
+        child: ListView(
+          scrollDirection: Axis.horizontal,
+          padding: const EdgeInsets.only(bottom: 6),
+          children: [
+            for (final t in _types)
+              Padding(
+                padding: const EdgeInsets.only(right: 6),
+                child: ChoiceChip(
+                  label: Text(t.isEmpty ? 'All types' : (_sourceLabels[t] ?? t)),
+                  selected: source == t,
+                  onSelected: (_) => setState(() => source = t),
+                ),
+              ),
+          ],
+        ),
+      );
 
   @override
   Widget build(BuildContext context) {
     return AdminResourceList(
-      title: 'FRPGH payments',
+      key: ValueKey('frpgh-tx-$source'),
+      title: 'FRPGH transactions',
       path: '/admin/frpgh/payments',
-      query: const {'per_page': 50},
+      query: {'per_page': 50, if (source.isNotEmpty) 'source': source},
       filters: const ['all', 'completed', 'pending', 'failed'],
       filterLabelFor: (o) => '${o[0].toUpperCase()}${o.substring(1)}',
       searchHint: 'Reference, provider ref, email',
+      listHeader: (_) => _typeChips(),
       itemBuilder: (t, reload) {
         final online = ['junipay', 'paystack', 'flutterwave'].contains(str(t['source']));
+        final uid = asInt(t['user_id']);
         return _LedgerTile(
           t,
+          onTap: uid > 0 ? () => context.push('/frpgh/users/$uid') : null,
           onRecheck: online && str(t['status']) == 'pending'
               ? () async {
                   if (await _run(context, (s) => s.postJson('/admin/frpgh/payments/${asInt(t['id'])}/recheck'))) reload();
@@ -1313,6 +1349,7 @@ class _FrpghSettingsScreenState extends State<FrpghSettingsScreen> {
   Map<String, dynamic> live = {};
   final Map<String, TextEditingController> ctrl = {};
   final Map<String, bool> flags = {};
+  final List<TextEditingController> alertPhones = List.generate(5, (_) => TextEditingController());
 
   static const _flagKeys = [
     'junipay_enabled', 'junipay_sandbox', 'paystack_enabled', 'flutterwave_enabled', 'manual_enabled',
@@ -1339,7 +1376,7 @@ class _FrpghSettingsScreenState extends State<FrpghSettingsScreen> {
 
   @override
   void dispose() {
-    for (final c in ctrl.values) {
+    for (final c in [...ctrl.values, ...alertPhones]) {
       c.dispose();
     }
     super.dispose();
@@ -1367,6 +1404,10 @@ class _FrpghSettingsScreenState extends State<FrpghSettingsScreen> {
         for (final k in _secretKeys) {
           ctrl[k]!.clear();
         }
+        final phones = str(settings['admin_alert_phones']).split(RegExp(r'[,;\n]+')).map((p) => p.trim()).where((p) => p.isNotEmpty).toList();
+        for (var i = 0; i < alertPhones.length; i++) {
+          alertPhones[i].text = i < phones.length ? phones[i] : '';
+        }
         smsProvider = str(settings['sms_provider'], 'off');
         loading = false;
       });
@@ -1381,6 +1422,7 @@ class _FrpghSettingsScreenState extends State<FrpghSettingsScreen> {
 
   Future<void> _save() async {
     setState(() => saving = true);
+    ctrl['admin_alert_phones']!.text = alertPhones.map((c) => c.text.trim()).where((p) => p.isNotEmpty).join(', ');
     final body = <String, dynamic>{
       for (final k in _flagKeys) k: flags[k] == true,
       for (final k in _textKeys) k: ctrl[k]!.text.trim(),
@@ -1517,7 +1559,19 @@ class _FrpghSettingsScreenState extends State<FrpghSettingsScreen> {
                       _text('sms_sender', 'Sender ID (approved, max 11)'),
                       _flag('sms_on_deposit', 'SMS on wallet credit'),
                       _flag('sms_on_order_update', 'SMS on order updates'),
-                      _text('admin_alert_phones', 'Admin alert numbers (comma separated, max 5)', keyboard: TextInputType.phone),
+                      const Padding(
+                        padding: EdgeInsets.only(top: 10),
+                        child: Text('Admin alert numbers (up to 5)', style: TextStyle(fontWeight: FontWeight.w700)),
+                      ),
+                      for (var i = 0; i < alertPhones.length; i++)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 6),
+                          child: TextField(
+                            controller: alertPhones[i],
+                            keyboardType: TextInputType.phone,
+                            decoration: InputDecoration(labelText: 'Alert number ${i + 1}', hintText: '024XXXXXXX'),
+                          ),
+                        ),
                       _flag('sms_admin_on_order', 'Alert admins on new orders'),
                       _flag('sms_admin_on_funding', 'Alert admins on MoMo top-up requests'),
                       _secret('formula_dc_api_key', 'Formula DC API key'),
