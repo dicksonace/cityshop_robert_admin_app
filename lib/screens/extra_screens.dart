@@ -53,6 +53,8 @@ class _AdminResourceListState extends State<AdminResourceList> {
   String? filter;
   List<Map<String, dynamic>> items = [];
   Map<String, dynamic>? listMeta;
+  int page = 1;
+  bool loadingMore = false;
   final _search = TextEditingController();
   Timer? _pollTimer;
 
@@ -81,25 +83,40 @@ class _AdminResourceListState extends State<AdminResourceList> {
     _pollTimer = Timer.periodic(interval, (_) => _load(silent: true));
   }
 
-  Future<void> _load({bool silent = false}) async {
-    if (!silent) {
+  /// [more] adds the next page under the list; a silent refresh reloads as many rows as are shown.
+  Future<void> _load({bool silent = false, bool more = false}) async {
+    if (more) {
+      if (loadingMore) return;
+      setState(() => loadingMore = true);
+    } else if (!silent) {
       setState(() {
         loading = true;
         error = null;
+        page = 1;
       });
     } else {
       setState(() => silentLoading = true);
     }
+    final base = asInt(widget.query['per_page']);
+    final keepRows = silent && page > 1 && base > 0;
     try {
       final data = await context.read<AdminStore>().getJson(widget.path, query: {
         ...widget.query,
         if (search.isNotEmpty) 'search': search,
         if (search.isNotEmpty) 'q': search,
         if (filter != null) 'status': filter,
+        if (more) 'page': page + 1,
+        if (keepRows) 'per_page': (base * page).clamp(base, 100),
       });
       if (!mounted) return;
       setState(() {
-        items = asMaps(data['data']);
+        if (more) {
+          items = [...items, ...asMaps(data['data'])];
+          page++;
+          loadingMore = false;
+        } else {
+          items = asMaps(data['data']);
+        }
         final meta = asMap(data['meta']);
         final dashboard = data['dashboard'] is Map ? asMap(data['dashboard']) : <String, dynamic>{};
         listMeta = {
@@ -112,12 +129,17 @@ class _AdminResourceListState extends State<AdminResourceList> {
     } on ApiException catch (e) {
       if (!mounted) return;
       setState(() {
-        if (!silent) error = e.message;
+        if (!silent && !more) error = e.message;
+        if (more) showSnack(context, e.message, error: true);
         loading = false;
         silentLoading = false;
+        loadingMore = false;
       });
     }
   }
+
+  /// Only lists that page their results (meta.last_page) get "Load more".
+  bool get _hasMore => listMeta?['last_page'] != null && asInt(listMeta?['total']) > items.length;
 
   @override
   Widget build(BuildContext context) {
@@ -228,9 +250,17 @@ class _AdminResourceListState extends State<AdminResourceList> {
                             : ListView.separated(
                                 physics: const AlwaysScrollableScrollPhysics(),
                                 padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
-                                itemCount: items.length,
+                                itemCount: items.length + (_hasMore ? 1 : 0),
                                 separatorBuilder: (_, _) => const SizedBox(height: 10),
-                                itemBuilder: (context, index) => widget.itemBuilder(items[index], () => _load()),
+                                itemBuilder: (context, index) => index < items.length
+                                    ? widget.itemBuilder(items[index], () => _load())
+                                    : OutlinedButton.icon(
+                                        onPressed: loadingMore ? null : () => _load(more: true),
+                                        icon: loadingMore
+                                            ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
+                                            : const Icon(Icons.expand_more),
+                                        label: Text('Load more (${items.length} of ${asInt(listMeta?['total'])})'),
+                                      ),
                               ),
                       ),
           ),
